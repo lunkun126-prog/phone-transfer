@@ -4,14 +4,32 @@
   "description": "Scan a QR code on your PC, send files from your phone over LAN — no app, no account, no cloud. Fixed folder, image preview gallery, desktop wallpaper QR.",
   "type": "module",
   "license": "MIT",
-  "bin": { "phone-transfer": "server.js" },
+  "bin": {
+    "phone-transfer": "server.js"
+  },
   "main": "server.js",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.js",
     "wallpaper": "python make_wallpaper.py"
   },
-  "files": ["server.js", "make_wallpaper.py", "start-hidden.vbs", "setup.ps1", "README.md", "AGENTS.md", "LICENSE"],
-  "dependencies": { "qrcode": "^1.5.4" },
-  "repository": { "type": "git", "url": "https://github.com/lunkun126-prog/phone-transfer.git" }
+  "files": [
+    "server.js",
+    "make_wallpaper.py",
+    "start-hidden.vbs",
+    "setup.ps1",
+    "README.md",
+    "AGENTS.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "heic-convert": "^2.1.0",
+    "qrcode": "^1.5.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lunkun126-prog/phone-transfer.git"
+  }
 }

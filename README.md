@@ -27,7 +27,7 @@ Then: phone on the same Wi-Fi → scan the QR code generated on the Desktop → 
 
 - **QR to browser** — no phone app, no token. The server picks your real LAN IP (skips WSL/ZeroTier/Tailscale) and writes `手机传文件-扫码上传.png` + a `.url` shortcut to the Desktop on every start.
 - **Fixed folder** — `PHONE_DIR` env var, default `D:\手机传文件` (Windows). Same-named files get ` (1)`, ` (2)` suffixes, never overwritten.
-- **Image preview gallery** — JPG/PNG/GIF/WebP/BMP/AVIF/SVG as thumbnails (lazy-loaded), click to view full-screen. Non-images stay in a list. Tabs: 全部 / 图片预览 / 其他文件. HEIC and video are listed only (browsers can't render HEIC natively).
+- **Image preview gallery** — JPG/PNG/GIF/WebP/BMP/AVIF/SVG **and HEIC/HEIF** (server-side converted to JPEG via `heic-convert`, cached in `PHONE_DIR/.preview/`) as thumbnails (lazy-loaded), click to view full-screen. Video and other files stay in a list. Tabs: 全部 / 图片预览 / 其他文件.
 - **PC → phone** — drop a file into the folder, hit 刷新列表 on the phone, tap to download.
 - **Delete** — per-file delete button in the list.
 - **Wallpaper QR** — `make_wallpaper.py` pastes the QR into the top-right corner of your current wallpaper and sets it. The server re-runs it in the background on every start (Python + Pillow required, failure never breaks uploads).

@@ -14,7 +14,7 @@
 3. **The QR encodes the LAN IP, not 127.0.0.1.** If the phone can't open it, the PC and phone are on different networks (or Windows Firewall blocked Node). Allow **Private** networks.
 4. **Multipart parsing is already fixed** — do not "simplify" `parseMultipart` back to `Buffer.split` (Buffers have no `.split`).
 5. **Do not edit `server.js` while it runs** and then claim the change works — restart first.
-6. **HEIC / video cannot preview in browsers.** They belong in 「其他文件」. Do not add `heic` to the preview MIME map expecting it to render.
+6. **HEIC/HEIF preview goes through `heic-convert`**, not the browser: `/preview` converts to JPEG (cached in `PHONE_DIR/.preview/`, keyed by `name.mtime.size`). Video still cannot preview — it stays in 「其他文件」. Do not add `heic` to the plain MIME map.
 7. On Windows, paths with Chinese characters break some native tools (OpenCV `imread` returns empty). Copy to an ASCII temp name before decoding/verifying with native tools.
 
 ## 1. Prerequisites
@@ -122,7 +122,7 @@ If any step fails, fix before reporting success. Port numbers above assume 8080;
 | `/` | GET | Upload + gallery page (HTML, `Cache-Control: no-store`) |
 | `/upload` | POST | Multipart, field name `files`, multiple files → `{"saved": ["name", ...]}` |
 | `/list` | GET | `[{name, size, mtime}]`, newest first |
-| `/preview?name=` | GET | Images only (jpg/jpeg/png/gif/webp/bmp/avif/svg), `inline` |
+| `/preview?name=` | GET | Images (jpg/jpeg/png/gif/webp/bmp/avif/svg inline; heic/heif → JPEG via `heic-convert`, cached) |
 | `/download?name=` | GET | Any file, `attachment`, UTF-8 filename |
 | `/delete?name=` | DELETE | Delete one file → `{"ok":true}` |
 
@@ -136,7 +136,7 @@ All file names are sanitized (`basename` + strip `<>:"/\|?*` and control chars) 
 | Phone can't open QR URL | Different Wi-Fi, or Windows Firewall: allow Node.js on **Private** networks. Check `server.log` IP matches the phone's subnet. |
 | New server on 8081/8082 | Old `node server.js` still holds 8080 — kill via CIM (§0.1), restart. |
 | Upload returns empty / server dies | Stale `server.js` — `node --check server.js`, restart. |
-| `preview` 404 for `.heic`/`.mp4` | By design — they are not previewable in browsers. |
+| `preview` 404 for `.mp4` | By design — video is not previewable. `.heic` 404 means `heic-convert` failed (check `npm ls heic-convert`). |
 | Desktop QR stale after IP change | Restart the server; QR + wallpaper regenerate automatically. |
 | Wallpaper not updated | `python -c "from PIL import Image"` fails → `pip install Pillow`. Run `python make_wallpaper.py` manually and read its error. |
 | `npm install` hangs | Check proxy env vars; use a mirror if needed (`npm config set registry https://registry.npmmirror.com`). |

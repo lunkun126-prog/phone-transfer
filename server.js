@@ -1,5 +1,6 @@
 // 手机传文件：局域网极简上传服务器，固定落盘 D:\手机传文件
 import { createServer } from 'node:http'
+import heicConvert from 'heic-convert'
 import { createWriteStream, existsSync, mkdirSync, readdirSync, statSync, createReadStream, unlinkSync } from 'node:fs'
 import { join, basename, extname } from 'node:path'
 import { networkInterfaces } from 'node:os'
@@ -125,7 +126,7 @@ li{margin:8px 0} a{color:#58a6ff} .size{color:#8b949e;font-size:14px}
 <script>
 const $=id=>document.getElementById(id); let files=[];
 let allFiles=[], filter='all';
-const IMG=/\.(jpe?g|png|gif|webp|bmp|avif|svg)$/i;
+const IMG=/\.(jpe?g|png|gif|webp|bmp|avif|svg|heic|heif)$/i;
 const fmt=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
 $('pick').onclick=()=>$('files').click();
 $('files').onchange=e=>{files=[...e.target.files];$('sel').textContent=files.length?('已选 '+files.length+' 个：'+files.map(f=>f.name).join('、')):'';$('send').disabled=!files.length;$('status').textContent='';};
@@ -153,7 +154,7 @@ $('send').onclick=async()=>{if(!files.length){$('status').textContent='⚠️ �
 refresh();
 </script></body></html>`
 
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
   if (req.method === 'GET' && url.pathname === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -172,8 +173,28 @@ const server = createServer((req, res) => {
   }
   if (req.method === 'GET' && url.pathname === '/preview') {
     const name = safeNameForDownload(url.searchParams.get('name') || '')
-    const mime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', svg: 'image/svg+xml' }[name.split('.').pop().toLowerCase()]
-    if (!mime || !existsSync(join(DIR, name))) { res.writeHead(404); return res.end('not found') }
+    const ext = name.split('.').pop().toLowerCase()
+    if (!existsSync(join(DIR, name))) { res.writeHead(404); return res.end('not found') }
+    // HEIC/HEIF: 浏览器原生看不了，服务端转 JPEG 并缓存到 DIR/.preview/
+    if (ext === 'heic' || ext === 'heif') {
+      try {
+        const src = statSync(join(DIR, name))
+        const cacheDir = join(DIR, '.preview')
+        mkdirSync(cacheDir, { recursive: true })
+        const cacheFile = join(cacheDir, `${name}.${src.mtimeMs}.${src.size}.jpg`)
+        if (!existsSync(cacheFile)) {
+          const { readFileSync, writeFileSync, unlinkSync } = await import('node:fs')
+          const jpeg = await heicConvert({ buffer: readFileSync(join(DIR, name)), format: 'JPEG', quality: 0.85 })
+          writeFileSync(cacheFile, jpeg)
+          for (const old of readdirSync(cacheDir)) if (old.startsWith(name + '.') && old !== `${name}.${src.mtimeMs}.${src.size}.jpg`) unlinkSync(join(cacheDir, old))
+        }
+        const s = statSync(cacheFile)
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Disposition': 'inline', 'Content-Length': s.size, 'Cache-Control': 'no-cache' })
+        return createReadStream(cacheFile).pipe(res)
+      } catch { res.writeHead(404); return res.end('heic preview failed') }
+    }
+    const mime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', svg: 'image/svg+xml' }[ext]
+    if (!mime) { res.writeHead(404); return res.end('not found') }
     const s = statSync(join(DIR, name))
     res.writeHead(200, { 'Content-Type': mime, 'Content-Disposition': 'inline', 'Content-Length': s.size, 'Cache-Control': 'no-cache' })
     return createReadStream(join(DIR, name)).pipe(res)
