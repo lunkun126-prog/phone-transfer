@@ -1,14 +1,31 @@
 // 手机传文件：局域网极简上传服务器，固定落盘 D:\手机传文件
 import { createServer } from 'node:http'
 import heicConvert from 'heic-convert'
-import { createWriteStream, existsSync, mkdirSync, readdirSync, statSync, createReadStream, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync, createReadStream, unlinkSync, writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { join, basename, extname } from 'node:path'
-import { networkInterfaces } from 'node:os'
-import { homedir } from 'node:os'
+import { networkInterfaces, homedir } from 'node:os'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const DIR = process.env.PHONE_DIR || 'D:\\手机传文件'
 const PREFERRED_PORT = Number(process.env.PHONE_PORT || 8080)
+// 访问口令：env 固定或每次启动随机生成；二维码/桌面快捷方式自动带 ?t=
+const TOKEN = process.env.PHONE_TOKEN || randomBytes(4).toString('hex')
+const MAX_FILE_BYTES = Number(process.env.PHONE_MAX_FILE_MB || 200) * 1024 * 1024   // 单文件 200MB
+const MAX_REQUEST_BYTES = Number(process.env.PHONE_MAX_REQUEST_MB || 1024) * 1024 * 1024 // 整批 1GB
+const MAX_FILES_PER_REQUEST = 50
+
+function checkAuth(req, url) {
+  const given = req.headers['x-token']
+    || (req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+    || url.searchParams.get('t') || ''
+  const a = Buffer.from(String(given)), b = Buffer.from(TOKEN)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+function esc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+}
 const DESKTOP = join(homedir(), 'Desktop')
 const QR_PATH = join(DESKTOP, '手机传文件-扫码上传.png')
 const URL_PATH = join(DESKTOP, '手机传文件-打开网页.url')
@@ -111,6 +128,7 @@ li{margin:8px 0} a{color:#58a6ff} .size{color:#8b949e;font-size:14px}
 .row button{width:auto;padding:8px 12px;margin:0;background:#da3633;color:#fff;font-size:14px}
 </style></head><body>
 <h1>📁 手机传文件</h1><p class="sub">文件直接存到电脑 <b>D:\\手机传文件</b>，同 Wi-Fi 即可。</p>
+<div class="row" id="tokenrow"><input id="token" type="password" placeholder="访问口令（扫码链接自动带）" style="flex:1;padding:10px;border-radius:8px;border:1px solid #30363d;background:#161b22;color:#e6edf3"><button id="tokenbtn" style="width:auto;padding:8px 12px;margin:0;background:#1f6feb;color:#fff;font-size:14px">进入</button></div>
 <input type="file" id="files" multiple hidden>
 <button id="pick">📂 选择文件 / 拍照</button>
 <div id="sel" class="sub"></div>
@@ -126,6 +144,12 @@ li{margin:8px 0} a{color:#58a6ff} .size{color:#8b949e;font-size:14px}
 <script>
 const $=id=>document.getElementById(id); let files=[];
 let allFiles=[], filter='all';
+let token=new URLSearchParams(location.search).get('t')||sessionStorage.getItem('pt_token')||'';
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const authH={'X-Token':token};
+const tq=()=>token?('&t='+encodeURIComponent(token)):'';
+if(token){$('tokenrow').style.display='none';sessionStorage.setItem('pt_token',token);}
+$('tokenbtn').onclick=()=>{token=$('token').value.trim();if(!token)return;sessionStorage.setItem('pt_token',token);$('tokenrow').style.display='none';refresh();};
 const IMG=/\.(jpe?g|png|gif|webp|bmp|avif|svg|heic|heif)$/i;
 const fmt=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
 $('pick').onclick=()=>$('files').click();
@@ -133,20 +157,20 @@ $('files').onchange=e=>{files=[...e.target.files];$('sel').textContent=files.len
 function render(){const imgs=allFiles.filter(f=>IMG.test(f.name)), others=allFiles.filter(f=>!IMG.test(f.name));
  const showImg=filter!=='other', showOther=filter!=='image';
  $('gallery').style.display=showImg?'grid':'none'; $('list').style.display=showOther?'block':'none';
- $('gallery').innerHTML=imgs.map(f=>'<li class="thumb" data-name="'+encodeURIComponent(f.name)+'"><img loading="lazy" src="/preview?name='+encodeURIComponent(f.name)+'" alt=""><div class="cap">'+f.name+' <span>'+fmt(f.size)+'</span></div></li>').join('');
- $('list').innerHTML=others.map(f=>'<li class="row"><a href="/download?name='+encodeURIComponent(f.name)+'">'+f.name+'</a> <span class="size">'+fmt(f.size)+'</span><button data-del="'+encodeURIComponent(f.name)+'">删除</button></li>').join('')||'<li class="sub">没有其他文件</li>';
+ $('gallery').innerHTML=imgs.map(f=>'<li class="thumb" data-name="'+encodeURIComponent(f.name)+'"><img loading="lazy" src="/preview?name='+encodeURIComponent(f.name)+tq()+'" alt=""><div class="cap">'+esc(f.name)+' <span>'+fmt(f.size)+'</span></div></li>').join('');
+ $('list').innerHTML=others.map(f=>'<li class="row"><a href="/download?name='+encodeURIComponent(f.name)+tq()+'">'+esc(f.name)+'</a> <span class="size">'+fmt(f.size)+'</span><button data-del="'+encodeURIComponent(f.name)+'">删除</button></li>').join('')||'<li class="sub">没有其他文件</li>';
  if(!imgs.length&&showImg) $('gallery').innerHTML='<li class="sub" style="grid-column:1/-1">还没有图片</li>';
- document.querySelectorAll('.thumb').forEach(t=>t.onclick=()=>{$('lbimg').src='/preview?name='+t.dataset.name;$('lbname').textContent=decodeURIComponent(t.dataset.name);$('lightbox').style.display='flex';});
- document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('删除 '+decodeURIComponent(b.dataset.del)+' ？'))return;await fetch('/delete?name='+b.dataset.del,{method:'DELETE'});refresh();});
+ document.querySelectorAll('.thumb').forEach(t=>t.onclick=()=>{$('lbimg').src='/preview?name='+t.dataset.name+tq();$('lbname').textContent=decodeURIComponent(t.dataset.name);$('lightbox').style.display='flex';});
+ document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('删除 '+decodeURIComponent(b.dataset.del)+' ？'))return;await fetch('/delete?name='+b.dataset.del+tq(),{method:'DELETE',headers:authH});refresh();});
 }
 $('lightbox').onclick=()=>$('lightbox').style.display='none';
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('on'));b.classList.add('on');filter=b.dataset.filter;render();});
-async function refresh(){const r=await fetch('/list');allFiles=await r.json();render();}
+async function refresh(){if(!token)return;const r=await fetch('/list', {headers:authH});if(r.status===401){$('tokenrow').style.display='flex';token='';return;}allFiles=await r.json();render();}
 $('refresh').onclick=refresh;
 $('send').onclick=async()=>{if(!files.length){$('status').textContent='⚠️ 先点「选择文件」选好文件，再点发送';return;}
  $('send').disabled=true;$('status').textContent='正在发送…';
  const fd=new FormData();files.forEach(f=>fd.append('files',f,f.name));
- const xhr=new XMLHttpRequest();xhr.open('POST','/upload');
+ const xhr=new XMLHttpRequest();xhr.open('POST','/upload');xhr.setRequestHeader('X-Token',token);
  xhr.upload.onprogress=e=>{if(e.lengthComputable)$('barfill').style.width=(e.loaded/e.total*100)+'%';};
  xhr.onload=()=>{try{const d=JSON.parse(xhr.responseText);$('status').textContent='✅ 已传 '+d.saved.length+' 个到 D:\\\\手机传文件：\\n'+d.saved.join('\\n');}catch{$('status').textContent='❌ 服务器返回异常';}$('barfill').style.width='0%';files=[];$('sel').textContent='';$('files').value='';$('send').disabled=true;refresh();};
  xhr.onerror=()=>{$('status').textContent='❌ 网络错误：手机和电脑是否在同一 Wi-Fi？服务器是否已启动？';$('send').disabled=false;};
@@ -157,8 +181,12 @@ refresh();
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x')
   if (req.method === 'GET' && url.pathname === '/') {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
     return res.end(PAGE)
+  }
+  if (!checkAuth(req, url)) {
+    res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' })
+    return res.end('{"error":"token"}')
   }
   if (req.method === 'GET' && url.pathname === '/list') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -196,7 +224,9 @@ const server = createServer(async (req, res) => {
     const mime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif', svg: 'image/svg+xml' }[ext]
     if (!mime) { res.writeHead(404); return res.end('not found') }
     const s = statSync(join(DIR, name))
-    res.writeHead(200, { 'Content-Type': mime, 'Content-Disposition': 'inline', 'Content-Length': s.size, 'Cache-Control': 'no-cache' })
+    // SVG 内联会执行脚本：强制下载 + CSP 双保险
+    const disp = ext === 'svg' ? `attachment; filename*=UTF-8''${encodeURIComponent(name)}` : 'inline'
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Disposition': disp, 'Content-Length': s.size, 'Cache-Control': 'no-cache', 'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff' })
     return createReadStream(join(DIR, name)).pipe(res)
   }
   if (req.method === 'DELETE' && url.pathname === '/delete') {
@@ -207,13 +237,23 @@ const server = createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/upload') {
     const m = (req.headers['content-type'] || '').match(/boundary=([^;]+)/)
     if (!m) { res.writeHead(400); return res.end('no boundary') }
+    if (Number(req.headers['content-length']) > MAX_REQUEST_BYTES) { res.writeHead(413); return res.end('too large') }
     const chunks = []
-    req.on('data', c => chunks.push(c))
-    req.on('end', () => {
+    let total = 0, aborted = false
+    req.on('data', c => {
+      total += c.length
+      if (total > MAX_REQUEST_BYTES && !aborted) { aborted = true; res.writeHead(413); res.end('too large'); req.destroy() }
+      else chunks.push(c)
+    })
+    req.on('end', async () => {
+      if (aborted) return
+      const files = parseMultipart(Buffer.concat(chunks), m[1].trim())
+      if (files.length > MAX_FILES_PER_REQUEST) { res.writeHead(413); return res.end('too many files') }
       const saved = []
-      for (const f of parseMultipart(Buffer.concat(chunks), m[1].trim())) {
+      for (const f of files) {
+        if (f.data.length > MAX_FILE_BYTES) { res.writeHead(413); return res.end('file too large') }
         const name = safeName(f.filename)
-        createWriteStream(join(DIR, name)).end(f.data)
+        await writeFile(join(DIR, name), f.data)
         saved.push(name)
       }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -240,8 +280,9 @@ async function freePort(port) {
 const port = await freePort(PREFERRED_PORT)
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '0.0.0.0', resolve) })
 const ip = pickLanIp()
-const uploadUrl = `http://${ip}:${port}/`
+const uploadUrl = `http://${ip}:${port}/?t=${TOKEN}`
 console.log(`手机传文件已启动: ${uploadUrl}  ->  ${DIR}`)
+console.log(`访问口令: ${TOKEN}（扫码自动带；也可手动输入）`)
 try {
   const QRCode = (await import('qrcode')).default
   await QRCode.toFile(QR_PATH, uploadUrl, { width: 640, margin: 2 })
