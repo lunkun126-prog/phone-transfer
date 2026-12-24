@@ -1,6 +1,6 @@
 node_modules/
 server.log
-wallpaper-qr.jpg
+/wallpaper-qr.jpg
 dist/
 *.png
 !手机传文件-扫码上传.png
